@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>러닝코스 누적거리 표시 + 번호 표시</title>
+    <script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=334556229cdd7614454c89a61332ea77&libraries=geometry"></script>
+
+    <style>
+        body { margin: 0; font-family: Arial; }
+        #map { width: 100%; height: 75vh; }
+        #info {
+            height: 10vh;
+            padding: 15px;
+            background: #f2f2f2;
+            border-top: 1px solid #ddd;
+            font-size: 20px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+        }
+        #btnArea { margin-left: auto; display: flex; gap: 10px; }
+
+        button {
+            padding: 8px 15px;
+            font-size: 15px;
+            cursor: pointer;
+            border: 1px solid #999;
+            border-radius: 6px;
+            background: #fff;
+        }
+
+        /* 핀 왼쪽 번호 */
+        .number-label {
+            background-color: #ff4d4d;
+            color: white;
+            padding: 3px 7px;
+            border-radius: 50%;
+            font-size: 14px;
+            font-weight: bold;
+            border: 2px solid white;
+        }
+
+        /* 핀 오른쪽 누적거리 */
+        .cumulative-label {
+            background: #4a7afe;
+            color: white;
+            padding: 3px 7px;
+            border-radius: 6px;
+            font-size: 13px;
+            border: 1px solid #2f4ec6;
+            margin-left: 6px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="map"></div>
+
+<div id="info">
+    총 거리: <span id="totalKm">0.00</span> km
+    <div id="btnArea">
+        <button id="btnClear" onclick="resetAll()" disabled>Clear</button>
+        <button id="btnUndo" onclick="undo()" disabled>Undo</button>
+        <button id="btnRedo" onclick="redo()" disabled>Redo</button>
+        <button id="btnReverseRoute" onclick="reverseRoute()" disabled>Reverse Route</button>
+
+    </div>
+</div>
+
+<script>
+// --------------------------------------------
+// 지도 생성
+// --------------------------------------------
+var map = new kakao.maps.Map(document.getElementById('map'), {
+    center: new kakao.maps.LatLng(35.1796, 129.0756),
+    level: 4
+});
+
+// --------------------------------------------
+// 저장 배열
+// --------------------------------------------
+var markers = [];
+var numberLabels = [];
+var cumulativeLabels = [];
+var linePath = [];
+
+var clickLine = new kakao.maps.Polyline({
+    map: map,
+    path: linePath,
+    strokeWeight: 4,
+    strokeColor: "#FF0000",
+    strokeOpacity: 1
+});
+
+// --------------------------------------------
+// 지도 클릭 → 점 추가
+// --------------------------------------------
+kakao.maps.event.addListener(map, 'click', function(mouseEvent) {
+    addPoint(mouseEvent.latLng);
+});
+
+
+
+document.getElementById('map').addEventListener('contextmenu', function(e) {
+    e.preventDefault();  // 기본 우클릭 메뉴 제거
+    undo();              // Undo 실행
+});
+
+// --------------------------------------------
+// 🔥 점 추가 함수
+// --------------------------------------------
+function addPoint(pos) {
+
+    let index = markers.length;
+
+
+    if(index==0){
+        document.getElementById("btnClear").disabled = false;
+        document.getElementById("btnUndo").disabled = false;
+    }
+
+    if(index>1){
+        document.getElementById("btnReverseRoute").disabled = false;
+    }
+
+
+    // 1) 마커 생성 (드래그 가능)
+    var marker = new kakao.maps.Marker({
+        map: map,
+        position: pos,
+        draggable: true
+    });
+    markers.push(marker);
+
+    // 2) 번호 라벨(왼쪽)
+    var numLabel = new kakao.maps.CustomOverlay({
+        map: map,
+        position: pos,
+        content: `<div class="number-label">${index + 1}</div>`,
+        xAnchor: 1.3,
+        yAnchor: 0.5
+    });
+    numberLabels.push(numLabel);
+
+    // 3) Polyline 갱신
+    linePath.push(pos);
+    clickLine.setPath(linePath);
+
+    // 4) 누적거리 라벨 생성(핀 오른쪽)
+    createCumulativeLabel(index);
+
+    // 5) 총거리 갱신
+    updateTotalDistance();
+
+    // 6) 드래그 이벤트
+    kakao.maps.event.addListener(marker, 'dragend', function() {
+        updateMarkerPosition(index, marker);
+    });
+
+
+
+
+}
+
+// --------------------------------------------
+// 🔥 특정 핀의 누적거리 라벨 생성
+// --------------------------------------------
+function createCumulativeLabel(index) {
+
+    // 누적거리 계산
+    let cumulative = clickLine.getLength();
+
+    // 텍스트 변환
+    let text = cumulative < 1000
+        ? `${cumulative.toFixed(0)} m`
+        : `${(cumulative / 1000).toFixed(2)} km`;
+
+    let pos = linePath[index];
+
+    // 기존 라벨 제거 후 새로 생성
+    if (cumulativeLabels[index]) cumulativeLabels[index].setMap(null);
+
+    let overlay = new kakao.maps.CustomOverlay({
+        map: map,
+        position: pos,
+        content: `<div class="cumulative-label">${text}</div>`,
+        xAnchor: -0.3,   // 👉 오른쪽 붙임
+        yAnchor: 0.5
+    });
+
+    cumulativeLabels[index] = overlay;
+}
+
+// --------------------------------------------
+// 🔥 마커 이동 시 전체 누적거리 재계산
+// --------------------------------------------
+function updateMarkerPosition(index, marker) {
+
+    linePath[index] = marker.getPosition();
+    clickLine.setPath(linePath);
+
+    numberLabels[index].setPosition(marker.getPosition());
+
+
+    updateTotalDistance();
+}
+
+
+
+// --------------------------------------------
+// 총 거리 업데이트
+// --------------------------------------------
+function updateTotalDistance() {
+    let meters = clickLine.getLength();
+    document.getElementById("totalKm").innerText = (meters / 1000).toFixed(2);
+}
+
+// --------------------------------------------
+// Undo 기능
+// --------------------------------------------
+function undo() {
+
+    if (markers.length === 0) {
+        return;
+    }
+
+    if (markers.length === 1) {
+        updateButton();
+    }
+
+    // 1) 마지막 마커 삭제
+    markers.pop().setMap(null);
+
+    // 2) 마지막 번호 라벨 삭제
+    numberLabels.pop().setMap(null);
+
+    // 3) 마지막 누적거리 라벨 삭제
+    if (cumulativeLabels.length > 0) {
+        cumulativeLabels.pop().setMap(null);
+    }
+
+    // 4) polyline 좌표 삭제
+    linePath.pop();
+    clickLine.setPath(linePath);
+
+    // 5) 🔥 총 거리 다시 계산 (필수!)
+    updateTotalDistance();
+}
+
+// --------------------------------------------
+// Reset 기능
+// --------------------------------------------
+function resetAll() {
+
+    markers.forEach(m => m.setMap(null));
+    numberLabels.forEach(n => n.setMap(null));
+    cumulativeLabels.forEach(c => c.setMap(null));
+
+    markers = [];
+    numberLabels = [];
+    cumulativeLabels = [];
+    linePath = [];
+
+    clickLine.setPath([]);
+
+    updateTotalDistance();
+    updateButton();
+}
+
+function updateButton(){
+    document.getElementById("btnClear").disabled = true;
+    document.getElementById("btnUndo").disabled = true;
+}
+</script>
+
+</body>
+</html>
